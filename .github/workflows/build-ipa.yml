@@ -1,0 +1,25 @@
+name: Build WhisperAX IPA
+on: [workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Unsigned WhisperAX
+        run: |
+          cd Examples/WhisperAX
+          xcodebuild -scheme WhisperAX \
+            -configuration Release \
+            -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            -derivedDataPath build
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/WhisperAX.app Payload/
+          zip -r WhisperAX-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WhisperAX-unsigned
+          path: Examples/WhisperAX/WhisperAX-unsigned.ipa
