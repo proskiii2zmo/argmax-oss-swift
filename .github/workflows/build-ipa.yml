@@ -3,24 +3,71 @@ on: [workflow_dispatch]
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
-      - name: Build Unsigned WhisperAX
+
+      - name: Select newest Xcode
         run: |
-          cd Examples/WhisperAX
-          xcodebuild -scheme WhisperAX \
+          ls /Applications | grep -i xcode
+          NEW=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          [ -z "$NEW" ] && NEW=$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)
+          sudo xcode-select -s "$NEW"
+          xcodebuild -version
+          swift --version
+
+      - name: Resolve packages
+        working-directory: Examples/WhisperAX
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project WhisperAX.xcodeproj -scheme WhisperAX \
+            -clonedSourcePackagesDirPath .spm
+          xcodebuild -list -project WhisperAX.xcodeproj
+
+      - name: Build unsigned app
+        working-directory: Examples/WhisperAX
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project WhisperAX.xcodeproj \
+            -scheme WhisperAX \
             -configuration Release \
-            -sdk iphoneos \
             -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            -clonedSourcePackagesDirPath .spm \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            -derivedDataPath build
-          mkdir -p Payload
-          cp -r build/Build/Products/Release-iphoneos/WhisperAX.app Payload/
-          zip -r WhisperAX-unsigned.ipa Payload
+            CODE_SIGN_ENTITLEMENTS="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            ENABLE_USER_SCRIPT_SANDBOXING=NO \
+            2>&1 | tee xcodebuild.log | tail -n 100
+
+      - name: Show errors on failure
+        if: failure()
+        working-directory: Examples/WhisperAX
+        run: grep -E "error:|BUILD FAILED|failed" xcodebuild.log | head -50
+
+      - name: Package IPA
+        working-directory: Examples/WhisperAX
+        run: |
+          APP=$(find build/Build/Products -maxdepth 2 -name "WhisperAX.app" -path "*iphoneos*" | head -1)
+          echo "Found: $APP"
+          rm -rf Payload WhisperAX-unsigned.ipa
+          mkdir Payload
+          cp -r "$APP" Payload/
+          zip -qry WhisperAX-unsigned.ipa Payload
+
       - uses: actions/upload-artifact@v4
         with:
           name: WhisperAX-unsigned
           path: Examples/WhisperAX/WhisperAX-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: xcodebuild-log
+          path: Examples/WhisperAX/xcodebuild.log
